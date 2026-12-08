@@ -4,6 +4,15 @@ export const uses=['airline-program','freight-program'] as const;
 export type Role=typeof roles[number];
 export type Pathway=typeof pathways[number];
 export type Use=typeof uses[number];
+export type PriceBasis='original'|'reconfirmed';
+export type ReplacementStatus=
+  | 'awaiting-customer'
+  | 'pending-review'
+  | 'applied'
+  | 'cancelled'
+  | 'rejected'
+  | 'failed'
+  | 'superseded';
 
 export interface Actor {
   id:string;
@@ -73,12 +82,28 @@ export interface Demand {
   kg:number;
   memo:string;
 }
+export interface AllocationItem {
+  batch:string;
+  certificate:string;
+  kg:number;
+  /** 该段由哪份换源申请产生 */
+  replacement?:string;
+  /** 该段计价与认可用途所适用的合同（缺省沿用预约所属协议） */
+  agreement?:string;
+  purpose?:Use;
+  centsPerKilogram?:number;
+  priceBasis?:PriceBasis;
+  /** 改变计价或用途时的客户明确确认编号 */
+  confirmation?:string;
+  /** 换源段对应的原预约段追溯（数量与证书） */
+  origin?:{allocation:string;batch:string;certificate:string;kg:number};
+}
 export interface Allocation {
   id:string;
   demand:string;
   station:string;
   kg:number;
-  items:Array<{batch:string;certificate:string;kg:number}>;
+  items:Array<AllocationItem>;
 }
 export interface ClaimLine {
   batch:string;
@@ -87,6 +112,24 @@ export interface ClaimLine {
   intensity:number;
   method:string;
   evidence:string;
+  agreement?:string;
+  purpose?:Use;
+  centsPerKilogram?:number;
+  priceBasis?:PriceBasis;
+  replacement?:string;
+  confirmation?:string;
+  origin?:{allocation:string;batch:string;certificate:string;kg:number};
+}
+export interface PriceSegment {
+  basis:PriceBasis;
+  agreement:string;
+  purpose:Use;
+  kg:number;
+  centsPerKilogram:number;
+  dueCents:number;
+  replacements:string[];
+  confirmations:string[];
+  batches:string[];
 }
 export interface Claim {
   id:string;
@@ -110,6 +153,12 @@ export interface StatementLine {
   kg:number;
   dueCents:number;
   proof:string;
+  /** 同一账单行内按价格依据拆分的分段证据金额（原价段 / 重新确认段） */
+  segments?:PriceSegment[];
+  originalKg?:number;
+  originalCents?:number;
+  reconfirmedKg?:number;
+  reconfirmedCents?:number;
 }
 export interface Statement {
   id:string;
@@ -152,6 +201,83 @@ export interface PaymentAdjustment {
   registeredAt:string;
   by:string;
 }
+
+export interface ReplacementTerm {
+  agreement:string;
+  customer:string;
+  purpose:Use;
+  pathways:Pathway[];
+  maxIntensity:number;
+  centsPerKilogram:number;
+}
+export interface ReplacementOriginal {
+  /** 原预约（占用）编号 */
+  allocation:string;
+  demand:string;
+  customer:string;
+  station:string;
+  month:string;
+  /** 原工艺批次 */
+  batch:string;
+  /** 原证书 */
+  certificate:string;
+  intensity:number;
+  /** 被替换的具体数量（千克） */
+  kg:number;
+  /** 当初客户同意的合同条款快照（价格、用途、强度阈值、路线范围） */
+  term:ReplacementTerm;
+}
+export interface ReplacementTarget {
+  /** 同一站的另一来源批次 */
+  batch:string;
+  certificate:string;
+  intensity:number;
+  kg:number;
+  /** 新方案适用合同条款快照 */
+  term:ReplacementTerm;
+}
+export interface ReplacementConsent {
+  id:string;
+  by:string;
+  at:string;
+  code:string;
+  note:string;
+  purpose:Use;
+  centsPerKilogram:number;
+  kg:number;
+}
+export interface Replacement {
+  id:string;
+  station:string;
+  createdAt:string;
+  createdBy:string;
+  note:string;
+  status:ReplacementStatus;
+  /** 等价条件：计价与认可用途均未改变（且新源在原合同认可范围内） */
+  equivalent:boolean;
+  changes:{
+    agreementChanged:boolean;
+    purposeChanged:boolean;
+    priceChanged:boolean;
+    intensityChanged:boolean;
+    scopeChanged:boolean;
+  };
+  original:ReplacementOriginal;
+  target:ReplacementTarget;
+  /** 确认期间为新方案暂留的量（计入新批次可用量扣减） */
+  provisional:{batch:string;certificate:string;kg:number};
+  consent:ReplacementConsent|null;
+  appliedAt:string|null;
+  appliedBy:string|null;
+  /** 被同段另一份请求取代时，指向办成的申请号 */
+  supersededBy:string|null;
+  closedAt:string|null;
+  closeNote:string|null;
+}
+export interface ReplacementEntry {
+  replacement:Replacement;
+}
+
 export type Event=
  | {type:'station-added';value:Station}
  | {type:'agreement-added';value:Agreement}
@@ -168,7 +294,14 @@ export type Event=
  | {type:'statement-dispatched';statement:string;reference:string;at:string}
  | {type:'statement-received';statement:string;customer:string;code:string;at:string}
  | {type:'payment-recorded';value:Payment}
- | {type:'payment-reversed';value:PaymentAdjustment};
+ | {type:'payment-reversed';value:PaymentAdjustment}
+ | {type:'replacement-registered';value:Replacement}
+ | {type:'replacement-consented';replacement:string;value:ReplacementConsent}
+ | {type:'replacement-applied';replacement:Replacement;allocation:Allocation}
+ | {type:'replacement-cancelled';replacement:string;at:string;note:string}
+ | {type:'replacement-rejected';replacement:string;at:string;note:string}
+ | {type:'replacement-failed';replacement:string;at:string;note:string}
+ | {type:'replacement-superseded';replacement:string;by:string;at:string;note:string};
 
 export interface BatchEntry {
   batch:Batch;
@@ -203,6 +336,7 @@ export interface State {
   statements:Map<string,StatementEntry>;
   payments:Map<string,Payment>;
   paymentAdjustments:Map<string,PaymentAdjustment>;
+  replacements:Map<string,ReplacementEntry>;
 }
 export interface Context {
   actor:Actor;

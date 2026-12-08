@@ -97,13 +97,42 @@ export function issueClaim(state:State,{actor}:Context,raw:unknown):Event[]{
   const lines=allocation.items.map(item=>{
     const current=present(state.certificates,item.certificate);
     requireValue(current.check?.outcome==='approve','claim-proof','证书尚未复核',409);
-    return {...item,intensity:current.source.intensity,method:current.source.method,evidence:current.source.evidence};
+    // 换源分段携带各自适用合同与价格；未换源的原段沿用预约协议。
+    const segmentAgreementId=item.agreement??agreement.id;
+    const segmentAgreement=present(state.agreements,segmentAgreementId);
+    requireValue(segmentAgreement.station===demand.station,'claim-agreement','分段合同不属于该站点',500);
+    const segmentBatch=present(state.batches,item.batch).batch;
+    requireValue(segmentAgreement.pathways.includes(segmentBatch.pathway),'claim-scope','分段来源路线不在其合同认可范围',409);
+    requireValue(current.source.intensity<=segmentAgreement.maxIntensity,'claim-intensity','分段证明强度超过其合同阈值',409);
+    if (item.replacement){
+      const record=state.replacements.get(item.replacement);
+      requireValue(record&&record.replacement.status==='applied','claim-replacement','换源分段尚未办成，不能发放',409);
+      const rep=record.replacement;
+      requireValue(rep.target.batch===item.batch&&rep.target.certificate===item.certificate,
+        'claim-replacement','换源分段证据与办成记录不一致',500);
+      if (item.priceBasis==='reconfirmed'){
+        requireValue(rep.consent&&item.confirmation===rep.consent.id,'claim-consent',
+          '重新确认价格或用途的分段缺少客户明确确认',409);
+      }
+    }
+    const centsPerKilogram=item.centsPerKilogram??agreement.centsPerKilogram;
+    return {
+      ...item,
+      intensity:current.source.intensity,
+      method:current.source.method,
+      evidence:current.source.evidence,
+      agreement:segmentAgreement.id,
+      purpose:item.purpose??segmentAgreement.purpose,
+      centsPerKilogram,
+      priceBasis:item.priceBasis??'original'
+    };
   });
+  const dueCents=sum(lines.map(line=>product(line.kg,line.centsPerKilogram,'分段权益费用')),'权益费用');
   const value:Claim={
     id,allocation:allocation.id,demand:demand.id,station:demand.station,month:demand.month,
     agreement:agreement.id,customer:agreement.customer,purpose:agreement.purpose,
     kg:allocation.kg,centsPerKilogram:agreement.centsPerKilogram,
-    dueCents:product(allocation.kg,agreement.centsPerKilogram,'权益费用'),lines
+    dueCents,lines
   };
   return [{type:'claim-issued',value}];
 }

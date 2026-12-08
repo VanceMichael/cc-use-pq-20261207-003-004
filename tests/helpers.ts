@@ -1,6 +1,5 @@
 import {readFileSync} from 'node:fs';
 import {Journal} from '../src/journal/storage.js';
-import type {Command} from '../src/business/commands.js';
 import type {Actor} from '../src/business/model.js';
 import {actor} from '../src/business/directory.js';
 
@@ -18,7 +17,7 @@ export function office(file=':memory:'){
   let next=0;
   const journal=new Journal(file,()=>today);
   const timezone=(when:string)=>{today=when;};
-  const write=(who:string,name:Command,body:unknown,key?:string,expected?:number)=>
+  const write=(who:string,name:string,body:unknown,key?:string,expected?:number)=>
     journal.commit(actors[who],key??'req'+(++next),expected,{name,body});
   return {journal,write,timezone};
 }

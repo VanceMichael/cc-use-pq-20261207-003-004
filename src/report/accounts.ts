@@ -2,7 +2,9 @@ import {digest} from '../core/canonical.js';
 import {ordered,present,product,requireValue,sum} from '../core/input.js';
 import {demandBalance} from '../business/claims.js';
 import {permissions,stationOf} from '../business/directory.js';
+import {claimDueCents,claimPriceSegments,priceBasisTotals} from '../business/pricing.js';
 import {supplyBalance} from '../business/supply.js';
+import {replacementsForDemand,isOpenReplacementStatus} from '../business/replacement.js';
 import type {Actor,State} from '../business/model.js';
 
 export function supplyView(state:State,user:Actor,id:string){
@@ -21,6 +23,21 @@ export function supplyView(state:State,user:Actor,id:string){
       claim:hold.claim
     }));
   }).sort((a,b)=>ordered(a.allocation,b.allocation));
+  const replacements=[...state.replacements.values()]
+    .map(entry=>entry.replacement)
+    .filter(r=>r.target.batch===id||r.original.batch===id)
+    .sort((a,b)=>ordered(a.id,b.id))
+    .map(r=>({
+      id:r.id,
+      status:r.status,
+      role:r.target.batch===id?'new-source':'original-source',
+      allocation:r.original.allocation,
+      segmentKg:r.original.kg,
+      originalBatch:r.original.batch,
+      targetBatch:r.target.batch,
+      provisionalKg:isOpenReplacementStatus(r.status)&&r.target.batch===id?r.provisional.kg:0,
+      supersededBy:r.supersededBy
+    }));
   return {
     batch:entry.batch,
     intakes:entry.intakes,
@@ -30,7 +47,8 @@ export function supplyView(state:State,user:Actor,id:string){
       acceptedKg:balance.acceptedKg,heldKg:balance.heldKg,releasedKg:balance.releasedKg,
       reservedKg:balance.reservedKg,claimedKg:balance.claimedKg,freeKg:balance.freeKg
     },
-    allocations:assigned
+    allocations:assigned,
+    replacements
   };
 }
 
@@ -46,7 +64,23 @@ export function demandView(state:State,user:Actor,id:string){
       state:entry.releasedNote?'released':entry.claim?'issued':'reserved',
       claim:entry.claim
     }));
-  return {demand,raisedBy,customer:agreement.customer,use:agreement.purpose,balance:demandBalance(state,id),allocations};
+  const replacements=replacementsForDemand(state,id).map(r=>({
+    id:r.id,
+    status:r.status,
+    state:r.status,
+    equivalent:r.equivalent,
+    allocation:r.original.allocation,
+    segmentBatch:r.original.batch,
+    segmentCertificate:r.original.certificate,
+    segmentKg:r.original.kg,
+    targetBatch:r.target.batch,
+    targetCertificate:r.target.certificate,
+    targetKg:r.target.kg,
+    requiresCustomerConfirmation:r.status==='awaiting-customer',
+    supersededBy:r.supersededBy,
+    appliedAt:r.appliedAt
+  }));
+  return {demand,raisedBy,customer:agreement.customer,use:agreement.purpose,balance:demandBalance(state,id),allocations,replacements};
 }
 
 export function agreementView(state:State,user:Actor,id:string){
@@ -90,6 +124,8 @@ export function claimView(state:State,user:Actor,id:string){
     proof:digest(claim),
     amountUnit:'cents',
     lines:included,
+    priceSegments:claimPriceSegments(claim),
+    ...priceBasisTotals(claim),
     statement:visibleStatement?statement.statement.id:null
   };
 }
@@ -151,7 +187,10 @@ export function traceLine(state:State,user:Actor,id:string,claimId:string){
     permissions(user,['administrator','finance'],statement.station);
   }
   const claim=present(state.claims,line.claim);
-  requireValue(line.proof===digest(claim)&&claim.dueCents===product(line.kg,claim.centsPerKilogram,'凭证应付'),
-    'statement-drift','冻结账单和凭证不一致',500);
+  requireValue(line.proof===digest(claim)
+    &&claim.dueCents===claimDueCents(claim)
+    &&line.dueCents===claim.dueCents
+    &&line.kg===claim.kg,
+    'statement-drift','冻结账单和分段凭证不一致',500);
   return {line,claim:claimView(state,user,claimId)};
 }

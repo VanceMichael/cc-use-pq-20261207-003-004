@@ -12,7 +12,8 @@ export function empty():State{
     claims:new Map(),
     statements:new Map(),
     payments:new Map(),
-    paymentAdjustments:new Map()
+    paymentAdjustments:new Map(),
+    replacements:new Map()
   };
 }
 
@@ -99,6 +100,50 @@ export function replay(state:State,event:Event,actor:string){
     }
     case 'payment-reversed': {
       state.paymentAdjustments.set(event.value.id,event.value);
+      break;
+    }
+    case 'replacement-registered': {
+      state.replacements.set(event.value.id,{replacement:event.value});
+      break;
+    }
+    case 'replacement-consented': {
+      const entry=present(state.replacements,event.replacement);
+      entry.replacement.consent=event.value;
+      entry.replacement.status='pending-review';
+      break;
+    }
+    case 'replacement-applied': {
+      state.replacements.set(event.replacement.id,{replacement:event.replacement});
+      present(state.allocations,event.allocation.id).allocation=event.allocation;
+      break;
+    }
+    case 'replacement-cancelled': {
+      const entry=present(state.replacements,event.replacement);
+      entry.replacement.status='cancelled';
+      entry.replacement.closedAt=event.at;
+      entry.replacement.closeNote=event.note;
+      break;
+    }
+    case 'replacement-rejected': {
+      const entry=present(state.replacements,event.replacement);
+      entry.replacement.status='rejected';
+      entry.replacement.closedAt=event.at;
+      entry.replacement.closeNote=event.note;
+      break;
+    }
+    case 'replacement-failed': {
+      const entry=present(state.replacements,event.replacement);
+      entry.replacement.status='failed';
+      entry.replacement.closedAt=event.at;
+      entry.replacement.closeNote=event.note;
+      break;
+    }
+    case 'replacement-superseded': {
+      const entry=present(state.replacements,event.replacement);
+      entry.replacement.status='superseded';
+      entry.replacement.supersededBy=event.by;
+      entry.replacement.closedAt=event.at;
+      entry.replacement.closeNote=event.note;
       break;
     }
     default: {

@@ -2,7 +2,7 @@ import {permissions} from '../business/directory.js';
 import type {Actor,Event,State} from '../business/model.js';
 import {ordered,present,requireValue,selected} from '../core/input.js';
 
-export const subjects=['batch','demand','claim','statement'] as const;
+export const subjects=['batch','demand','claim','statement','replacement'] as const;
 export type Subject=typeof subjects[number];
 
 export interface JournalLine {
@@ -21,6 +21,7 @@ interface Links {
   claim:Set<string>;
   statement:Set<string>;
   payment:Set<string>;
+  replacement:Set<string>;
 }
 
 function links():Links{
@@ -31,7 +32,8 @@ function links():Links{
     allocation:new Set(),
     claim:new Set(),
     statement:new Set(),
-    payment:new Set()
+    payment:new Set(),
+    replacement:new Set()
   };
 }
 
@@ -43,6 +45,7 @@ function addClaim(state:State,chain:Links,id:string){
   for (const row of claim.lines){
     chain.batch.add(row.batch);
     chain.certificate.add(row.certificate);
+    if (row.replacement) chain.replacement.add(row.replacement);
   }
 }
 
@@ -53,6 +56,9 @@ function fromDemand(state:State,id:string){
     if (hold.allocation.demand!==id) continue;
     chain.allocation.add(hold.allocation.id);
     if (hold.claim) addClaim(state,chain,hold.claim);
+  }
+  for (const record of state.replacements.values()){
+    if (record.replacement.original.demand===id) chain.replacement.add(record.replacement.id);
   }
   return chain;
 }
@@ -66,6 +72,10 @@ function fromBatch(state:State,id:string){
     if (!hold.allocation.items.some(x=>x.batch===id)) continue;
     chain.allocation.add(hold.allocation.id);
     if (hold.claim) chain.claim.add(hold.claim);
+  }
+  for (const record of state.replacements.values()){
+    const r=record.replacement;
+    if (r.original.batch===id||r.target.batch===id) chain.replacement.add(r.id);
   }
   return chain;
 }
@@ -94,6 +104,20 @@ function target(state:State,subject:Subject,id:string){
     station:present(state.statements,id).statement.station,
     chain:fromStatement(state,id)
   };
+  if (subject==='replacement'){
+    const r=present(state.replacements,id).replacement;
+    const chain=links();
+    chain.replacement.add(r.id);
+    chain.allocation.add(r.original.allocation);
+    chain.demand.add(r.original.demand);
+    chain.batch.add(r.original.batch);
+    chain.batch.add(r.target.batch);
+    chain.certificate.add(r.original.certificate);
+    chain.certificate.add(r.target.certificate);
+    const hold=state.allocations.get(r.original.allocation);
+    if (hold?.claim) addClaim(state,chain,hold.claim);
+    return {station:r.station,chain};
+  }
   const chain=links();
   addClaim(state,chain,id);
   return {station:present(state.claims,id).station,chain};
@@ -115,6 +139,14 @@ function match(chain:Links,event:Event){
     case 'statement-received': return chain.statement.has(event.statement);
     case 'payment-recorded': return chain.payment.has(event.value.id);
     case 'payment-reversed': return chain.payment.has(event.value.payment);
+    case 'replacement-registered': return chain.replacement.has(event.value.id);
+    case 'replacement-consented':
+    case 'replacement-cancelled':
+    case 'replacement-rejected':
+    case 'replacement-failed':
+    case 'replacement-superseded': return chain.replacement.has(event.replacement);
+    case 'replacement-applied': return chain.replacement.has(event.replacement.id)
+      ||chain.allocation.has(event.allocation.id);
     default: return false;
   }
 }

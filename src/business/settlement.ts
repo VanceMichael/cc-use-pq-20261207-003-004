@@ -1,21 +1,28 @@
 import {digest} from '../core/canonical.js';
 import {absent,fields,label,ordered,period,present,ref,requireValue,sum} from '../core/input.js';
 import {ensureOpen,permissions,stationOf} from './directory.js';
+import {claimPriceSegments,priceBasisTotals} from './pricing.js';
 import type {Context,Event,State,StatementLine} from './model.js';
 
 export function settlementPreview(state:State,station:string,month:string){
   stationOf(state,station);
   const current=[...state.claims.values()].filter(claim=>claim.station===station&&claim.month===month)
     .sort((a,b)=>ordered(a.id,b.id));
-  const lines:StatementLine[]=current.map(claim=>({
-    claim:claim.id,
-    customer:claim.customer,
-    agreement:claim.agreement,
-    purpose:claim.purpose,
-    kg:claim.kg,
-    dueCents:claim.dueCents,
-    proof:digest(claim)
-  }));
+  const lines:StatementLine[]=current.map(claim=>{
+    const segments=claimPriceSegments(claim);
+    const totals=priceBasisTotals(claim);
+    return {
+      claim:claim.id,
+      customer:claim.customer,
+      agreement:claim.agreement,
+      purpose:claim.purpose,
+      kg:claim.kg,
+      dueCents:claim.dueCents,
+      proof:digest(claim),
+      segments,
+      ...totals
+    };
+  });
   const pending=[...state.allocations.values()].filter(entry=>{
     if (entry.claim||entry.releasedNote!==null||entry.allocation.station!==station) return false;
     return present(state.demands,entry.allocation.demand).demand.month===month;

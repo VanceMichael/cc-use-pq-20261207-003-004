@@ -13,12 +13,25 @@ import {packet} from '../report/evidence-packet.js';
 import {supplyGap} from '../report/supply-gap.js';
 import {dispatchBoard} from '../report/dispatch-board.js';
 import {receivingTrace} from '../report/receiving-trace.js';
+import {allocationReplacementsView,demandReplacementsView,listReplacements,replacementView} from '../report/replacements.js';
 import {timeline,type JournalLine} from '../report/timeline.js';
 import {parameter,queryKeys} from './transport.js';
+
+const replacementKinds=new Set(['replacements','source-changes','source-replacements','replace-requests']);
 
 export function query(state:State,user:Actor,parts:string[],url:URL,history:JournalLine[]){
   const [scope,kind,arg,extra,value]=parts;
   if (scope!=='v1') throw new Fault('route','找不到该接口',404);
+  if (parts.length===2&&replacementKinds.has(kind)){
+    queryKeys(url,['allocation','demand','station','month','status']);
+    return listReplacements(state,user,{
+      allocation:url.searchParams.has('allocation')?ref(parameter(url,'allocation'),'原预约编号'):undefined,
+      demand:url.searchParams.has('demand')?ref(parameter(url,'demand'),'需求编号'):undefined,
+      station:url.searchParams.has('station')?ref(parameter(url,'station'),'站点'):undefined,
+      month:url.searchParams.has('month')?period(parameter(url,'month')):undefined,
+      status:url.searchParams.has('status')?parameter(url,'status'):undefined
+    });
+  }
   if (parts.length===3){
     const id=ref(arg,'查询编号');
     const plain={
@@ -31,6 +44,10 @@ export function query(state:State,user:Actor,parts:string[],url:URL,history:Jour
     if (Object.hasOwn(plain,kind)){
       queryKeys(url,[]);
       return plain[kind as keyof typeof plain](state,user,id);
+    }
+    if (replacementKinds.has(kind)){
+      queryKeys(url,[]);
+      return replacementView(state,user,id);
     }
     if (kind==='stations'||kind==='obligations'||kind==='audit'||kind==='intake-desk'||kind==='settlement-preview'||kind==='cash-book'||kind==='supply-gap'){
       queryKeys(url,['month']);
@@ -72,6 +89,14 @@ export function query(state:State,user:Actor,parts:string[],url:URL,history:Jour
   if (parts.length===4&&kind==='demands'&&extra==='candidates'){
     queryKeys(url,[]);
     return allocationCandidates(state,user,ref(arg,'需求编号'));
+  }
+  if (parts.length===4&&kind==='allocations'&&replacementKinds.has(extra)){
+    queryKeys(url,[]);
+    return allocationReplacementsView(state,user,ref(arg,'占用编号'));
+  }
+  if (parts.length===4&&kind==='demands'&&replacementKinds.has(extra)){
+    queryKeys(url,[]);
+    return demandReplacementsView(state,user,ref(arg,'需求编号'));
   }
   if (parts.length===5&&kind==='statements'){
     queryKeys(url,[]);

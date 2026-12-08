@@ -132,7 +132,16 @@ export function supplyBalance(state:State,batch:string){
   }
   const {accepted,held}=measures(entry);
   const releasedKg=certificate?.acceptedKg??0;
-  const freeKg=releasedKg-reservedKg-claimedKg;
+  // 换源确认期间，为新方案暂留的量同样占用该批次额度；
+  // 申请终态（办成/取消/拒绝/失败/被取代）后暂留转为正式分段或释放。
+  let provisionalKg=0;
+  for (const record of state.replacements.values()){
+    const replacement=record.replacement;
+    if (replacement.target.batch!==batch) continue;
+    if (replacement.status!=='awaiting-customer'&&replacement.status!=='pending-review') continue;
+    provisionalKg+=replacement.provisional.kg;
+  }
+  const freeKg=releasedKg-reservedKg-claimedKg-provisionalKg;
   requireValue(freeKg>=0,'balance-negative','批次权益账为负',500);
   return {certificate,acceptedKg:accepted,heldKg:held,releasedKg,reservedKg,claimedKg,freeKg};
 }

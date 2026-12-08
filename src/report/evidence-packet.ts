@@ -1,6 +1,7 @@
 import {digest} from '../core/canonical.js';
 import {ordered,present,product,requireValue,sum} from '../core/input.js';
 import {permissions} from '../business/directory.js';
+import {claimDueCents,claimPriceSegments} from '../business/pricing.js';
 import {supplyBalance} from '../business/supply.js';
 import type {Actor,Certificate,Intake,State} from '../business/model.js';
 
@@ -56,8 +57,8 @@ function claimCopy(state:State,id:string,withBatch:(a:string,b:string)=>void){
     intensityWeight:sum(values,'口径分组加权强度')
   }));
   const weight=sum(claim.lines.map(row=>row.kg),'凭证明细量');
-  requireValue(claim.kg===weight&&claim.dueCents===product(weight,claim.centsPerKilogram,'凭证明细金额'),
-    'claim-proof','凭证金额与计量无法复算',500);
+  requireValue(claim.kg===weight&&claim.dueCents===claimDueCents(claim),
+    'claim-proof','凭证金额与分段计量无法复算',500);
   const allocation=present(state.allocations,claim.allocation);
   requireValue(allocation.claim===id,'allocation-proof','占用记录不指向当前凭证',500);
   return {
@@ -68,6 +69,7 @@ function claimCopy(state:State,id:string,withBatch:(a:string,b:string)=>void){
     kg:weight,
     priceCents:claim.centsPerKilogram,
     dueCents:claim.dueCents,
+    priceSegments:claimPriceSegments(claim),
     lines:claim.lines,
     methodBreakdown,
     fingerprint:digest(claim)

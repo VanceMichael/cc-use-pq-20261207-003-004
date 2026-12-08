@@ -2,6 +2,7 @@ import {digest} from '../core/canonical.js';
 import {ordered,sum} from '../core/input.js';
 import {demandBalance} from '../business/claims.js';
 import {permissions,stationOf} from '../business/directory.js';
+import {claimDueCents} from '../business/pricing.js';
 import {supplyBalance} from '../business/supply.js';
 import {customerPosition} from '../business/payments.js';
 import type {Actor,State} from '../business/model.js';
@@ -29,13 +30,49 @@ export function audit(state:State,actor:Actor,station:string,month:string){
     add(errors,'contract',claim.id,!agreement||agreement.customer!==claim.customer||
       agreement.station!==station||agreement.purpose!==claim.purpose,'申领与冻结协议不同');
     add(errors,'quantity',claim.id,claim.kg!==sum(claim.lines.map(l=>l.kg),'逐项权益量'),'发放合计不对应明细');
-    add(errors,'quantity',claim.id,claim.dueCents!==claim.kg*claim.centsPerKilogram,'金额不对应冻结单价');
+    add(errors,'quantity',claim.id,claim.dueCents!==claimDueCents(claim),
+      '金额不对应最终分段证据与各自价格');
     for (const line of claim.lines){
       const proof=state.certificates.get(line.certificate);
       add(errors,'evidence',claim.id,!proof||proof.source.batch!==line.batch||proof.source.method!==line.method||
         proof.source.intensity!==line.intensity||proof.source.evidence!==line.evidence||
         proof.check?.outcome!=='approve','明细与原证书内容或审核记录不一致');
+      const lineAgreement=state.agreements.get(line.agreement??claim.agreement);
+      const linePrice=line.centsPerKilogram??claim.centsPerKilogram;
+      add(errors,'contract',claim.id,!lineAgreement||lineAgreement.customer!==claim.customer||
+        lineAgreement.station!==station||lineAgreement.purpose!==(line.purpose??claim.purpose)||
+        linePrice!==lineAgreement.centsPerKilogram,'分段价格或用途与其合同不一致');
+      if (line.replacement){
+        const record=state.replacements.get(line.replacement);
+        const rep=record?.replacement;
+        add(errors,'evidence',claim.id,!rep||rep.status!=='applied'||
+          rep.target.batch!==line.batch||rep.target.certificate!==line.certificate||
+          rep.target.kg!==line.kg,'换源分段与已办成的换源记录不一致');
+        if (line.priceBasis==='reconfirmed'){
+          add(errors,'contract',claim.id,!rep?.consent||line.confirmation!==rep.consent.id||
+            rep.consent.centsPerKilogram!==linePrice||rep.consent.purpose!==line.purpose,
+            '重新确认分段缺少客户明确确认或条款不一致');
+        }
+      }
       issuedByBatch.set(line.batch,sum([issuedByBatch.get(line.batch)??0,line.kg],'批次已发量'));
+    }
+  }
+  for (const record of state.replacements.values()){
+    const rep=record.replacement;
+    if (rep.original.month!==month) continue;
+    add(errors,'contract',rep.id,rep.station!==station,'换源记录不属于该站');
+    if (rep.status==='applied'){
+      const hold=state.allocations.get(rep.original.allocation);
+      const segment=hold?.allocation.items.find(item=>item.replacement===rep.id);
+      add(errors,'quantity',rep.id,!hold||!segment||segment.kg!==rep.target.kg||
+        segment.batch!==rep.target.batch||segment.certificate!==rep.target.certificate,
+        '办成的换源未落到预约分段');
+      const rivals=[...state.replacements.values()].filter(other=>other.replacement.id!==rep.id
+        &&other.replacement.original.allocation===rep.original.allocation
+        &&other.replacement.original.batch===rep.original.batch
+        &&other.replacement.original.certificate===rep.original.certificate
+        &&other.replacement.status==='applied');
+      add(errors,'quantity',rep.id,rivals.length>0,'同一段存在多笔办成的换源');
     }
   }
   for (const entry of batches){
